@@ -2,7 +2,7 @@
 
 个人博客：技术笔记为主，也记录工具折腾、工作琐事和零散想法。基于 [AstroPaper](https://github.com/satnaing/astro-paper) 中文改造版，源码托管在 GitHub，使用 GitHub Actions 自动构建并部署到 GitHub Pages，可选通过 Cloudflare 代理加速。
 
-- 当前地址：<https://ericsyy.github.io/>
+- 当前地址：<https://blog.erics.pp.ua/>（原 <https://ericsyy.github.io/> 会自动跳转过来）
 - 博客内的写作/发布备忘：`/posts/how-to-write-and-publish-posts/`
 
 ---
@@ -75,9 +75,9 @@ git push
 
 ## 4. 自定义域名 + Cloudflare 代理（可选）
 
-**前提：必须有一个属于你自己的域名。** Cloudflare 不能直接代理 `ericsyy.github.io`，因为你并不拥有 `github.io` 这个域。下面以 `blog.example.com` 为例，换成你自己的域名即可。
+**前提：必须有一个属于你自己的域名。** Cloudflare 不能直接代理 `ericsyy.github.io`，因为你并不拥有 `github.io` 这个域。本站已配置的子域名是 `blog.erics.pp.ua`，下面的示例都用它。
 
-推荐用子域名（如 `blog.example.com`），配置最简单，也符合 GitHub Pages 官方要求。
+用子域名（如 `blog.erics.pp.ua`）配置最简单，也符合 GitHub Pages 官方要求。
 
 ### 4.1 先让 GitHub Pages 认下域名（灰云阶段）
 
@@ -87,11 +87,11 @@ git push
    | --- | --- | --- | --- |
    | CNAME | `blog` | `ericsyy.github.io` | DNS only（灰云） |
 
-   > 根域（`example.com`）则用 4 条 A 记录指向 `185.199.108.153`、`185.199.109.153`、`185.199.110.153`、`185.199.111.153`，同样先灰云。
+   > 根域（`erics.pp.ua`）则用 4 条 A 记录指向 `185.199.108.153`、`185.199.109.153`、`185.199.110.153`、`185.199.111.153`，同样先灰云。
 
-2. 进 GitHub 仓库 → **Settings → Pages → Custom domain**，填 `blog.example.com`，点 Save。
+2. 进 GitHub 仓库 → **Settings → Pages → Custom domain**，填 `blog.erics.pp.ua`，点 Save。保存后 GitHub 会自动在仓库根目录创建 `CNAME` 文件，内容就是该域名。
 3. 等 DNS check 通过（可能几分钟到几十分钟），勾选 **Enforce HTTPS**。
-4. 注意：本项目发布源是 GitHub Actions，按 GitHub 官方文档，不需要在仓库里手动放 `CNAME` 文件；自定义域名以 Pages 设置里的值为准。
+4. 注意：本项目发布源是 GitHub Actions，按 GitHub 官方文档，部署时不需要依赖仓库里的 `CNAME` 文件；自定义域名以 Pages 设置里的值为准。GitHub 网页端生成 `CNAME` 属于正常现象，合并远端提交时不要删掉它。
 
 ### 4.2 再切到 Cloudflare 代理（小黄云）
 
@@ -103,7 +103,7 @@ git push
 4. 修改 `astro-paper.config.ts` 的站点地址，让 sitemap、RSS、canonical 都指向新域名：
 
    ```ts
-   url: "https://blog.example.com/",
+   url: "https://blog.erics.pp.ua/",
    ```
 
    然后 `git add . && git commit -m "更换自定义域名" && git push`。
@@ -111,8 +111,8 @@ git push
 5. 验证：
 
    ```bash
-   dig blog.example.com +short
-   curl -I https://blog.example.com/
+   dig blog.erics.pp.ua +short
+   curl -I https://blog.erics.pp.ua/
    ```
 
    切橙云后 DNS 会返回 Cloudflare 的 Anycast IP，这是正常的；浏览器看到的是 Cloudflare 边缘证书，回源这一段由 Cloudflare 走 HTTPS 到 GitHub Pages。

@@ -2,7 +2,7 @@ import { defineAstroPaperConfig } from "./src/types/config";
 
 export default defineAstroPaperConfig({
   site: {
-    url: "https://ericsyy.github.io/",
+    url: "https://blog.erics.pp.ua/",
     title: "技术手记",
     description: "技术笔记为主，也记录工具折腾、工作琐事和零散想法。",
     author: "ericsyy",
