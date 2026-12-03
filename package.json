@@ -23,7 +23,7 @@
     "@tailwindcss/vite": "^4.3.5",
     "astro": "^7.4.12",
     "dayjs": "^1.11.23",
-    "katex": "^0.16.47",
+    "katex": "^0.19.1",
     "lodash.kebabcase": "^4.1.1",
     "mermaid": "^12.4.1",
     "rehype-callouts": "^2.2.0",
