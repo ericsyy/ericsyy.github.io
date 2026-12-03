@@ -1,13 +1,52 @@
 ---
-title: "交换机网段迁移与专网互联配置实战记录"
-description: "一次三层交换机网段割接、运营商专网互联、静态路由与双网卡服务器路由处理的完整排错记录。"
+title: "S6220 交换机网段迁移与专网互联排错：VLAN、静态路由、errdisable、双网卡"
+description: "S6220 三层交换机网段割接与运营商专网互联记录：VLAN 30 互联、/30 地址、静态路由、端口 errdisable 恢复、Ubuntu netplan 双网卡不配网关、traceroute 路径验证。"
 pubDatetime: 2026-12-03T14:52:00+08:00
-tags: ["网络", "交换机", "路由", "排障"]
+tags:
+  - "S6220"
+  - "交换机"
+  - "网络迁移"
+  - "专网互联"
+  - "静态路由"
+  - "errdisable"
+  - "双网卡"
+  - "排障"
 ---
 
 > 最近因为业务对接需求，需要把现场内网从原来的 10 网段整体迁移到新的内网网段，同时还要和运营商的 5G 专网做互联，打通到现场终端的路由。整个过程是第一次独立配交换机，踩了几个坑，特此记录，方便以后查阅。
 >
 > 设备型号：INOP S6220-24S4X-S 交换机，软件版本 10.001.020。
+
+---
+
+## 0. 一页速查
+
+| 现象 | 先查什么 | 怎么处理 |
+| --- | --- | --- |
+| 光口 `errdisable (link-flap)`、互联口 DOWN | `show interface status`、`show ip interface vlan 30` | 接口下 `shutdown` → `no shutdown` |
+| 老交换机建不出 VLAN 三层口 | `show vlan brief` | 先进 `vlan database` 建 VLAN，再配 `interface vlan` |
+| 终端网段不通，但默认路由正常 | `show ip route`、`ip route get <目标IP>` | 检查静态路由下一跳是否指向互联对端 |
+| 双网卡服务器流量走错出口 | `ip route show`、`ip route get <目标IP>` | 第二张网卡只配地址，**绝不配网关** |
+| 改完网关后间歇性不通 | `ip neigh show`、`ip route show` | `ip neigh flush all` 或重启网络栈刷新 ARP / 路由 |
+| 割接后忘记保存 | `show running-config` | `write memory`，否则重启丢失 |
+
+网络拓扑（地址为示例）：
+
+```mermaid
+flowchart LR
+    SERVER["业务服务器<br/>ens3f0: 198.51.100.10<br/>ens3f1: 192.168.10.100"]
+    SW["S6220 三层交换机<br/>vlan10: 198.51.100.1<br/>vlan30: 203.0.113.2"]
+    RTR["内网路由器<br/>198.51.100.254"]
+    PEER["运营商互联<br/>203.0.113.1"]
+    TERM["现场终端<br/>172.16.10.0/24"]
+    PARTNER["合作方网络<br/>192.168.10.0/24"]
+
+    SERVER -- "ens3f0 / vlan10" --> SW
+    SERVER -- "ens3f1 直连（无网关）" --> PARTNER
+    SW -- "默认路由" --> RTR
+    SW -- "静态路由" --> PEER
+    PEER --> TERM
+```
 
 ---
 
