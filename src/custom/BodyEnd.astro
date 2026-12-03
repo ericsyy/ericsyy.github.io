@@ -1,0 +1,52 @@
+---
+// Rendered right before </body> on every page. Add your own scripts
+// or widgets here. This file is yours: AstroPaper never changes it
+// after release.
+---
+
+<script>
+  import mermaid from "mermaid";
+
+  mermaid.initialize({
+    startOnLoad: false,
+    securityLevel: "loose",
+    theme: "base",
+    themeVariables: {
+      fontFamily: "inherit",
+      primaryColor: "#e6e6e6",
+      primaryTextColor: "#282728",
+      primaryBorderColor: "#006cac",
+      lineColor: "#006cac",
+      textColor: "#282728",
+    },
+    flowchart: { useMaxWidth: true },
+  });
+
+  async function renderMermaid() {
+    const blocks = document.querySelectorAll<HTMLElement>(
+      ".app-prose pre > code.language-mermaid",
+    );
+    if (!blocks.length) return;
+
+    for (const [index, code] of Array.from(blocks).entries()) {
+      const pre = code.parentElement;
+      if (!pre || pre.dataset.mermaidRendered === "true") continue;
+      const source = code.textContent ?? "";
+      const container = document.createElement("div");
+      container.className = "mermaid my-6 overflow-x-auto text-center";
+      container.textContent = source;
+      pre.replaceWith(container);
+      pre.dataset.mermaidRendered = "true";
+      try {
+        await mermaid.run({ nodes: [container] });
+      } catch {
+        container.textContent = source;
+        container.dataset.mermaidError = "true";
+      }
+      void index;
+    }
+  }
+
+  renderMermaid();
+  document.addEventListener("astro:page-load", renderMermaid);
+</script>
