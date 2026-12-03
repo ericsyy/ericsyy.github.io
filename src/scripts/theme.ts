@@ -32,6 +32,8 @@ function reflect(): void {
   document
     .querySelector("meta[name='theme-color']")
     ?.setAttribute("content", bg);
+
+  document.dispatchEvent(new CustomEvent("themechange", { detail: themeValue }));
 }
 
 function setup(): void {

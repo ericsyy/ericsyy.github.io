@@ -7,46 +7,97 @@
 <script>
   import mermaid from "mermaid";
 
-  mermaid.initialize({
-    startOnLoad: false,
-    securityLevel: "loose",
-    theme: "base",
-    themeVariables: {
-      fontFamily: "inherit",
+  const palette = {
+    light: {
+      background: "#ffffff",
       primaryColor: "#e6e6e6",
       primaryTextColor: "#282728",
       primaryBorderColor: "#006cac",
       lineColor: "#006cac",
       textColor: "#282728",
+      mainBkg: "#e6e6e6",
+      nodeBorder: "#006cac",
+      clusterBkg: "#f5f5f5",
+      clusterBorder: "#006cac",
     },
-    flowchart: { useMaxWidth: true },
-  });
+    dark: {
+      background: "#1f1f1f",
+      primaryColor: "#2b2b2b",
+      primaryTextColor: "#f5f5f5",
+      primaryBorderColor: "#7dd3fc",
+      lineColor: "#7dd3fc",
+      textColor: "#f5f5f5",
+      mainBkg: "#2b2b2b",
+      nodeBorder: "#7dd3fc",
+      clusterBkg: "#262626",
+      clusterBorder: "#7dd3fc",
+    },
+  };
 
-  async function renderMermaid() {
+  function isDark(): boolean {
+    return document.documentElement.classList.contains("dark");
+  }
+
+  function initializeMermaid(): void {
+    mermaid.initialize({
+      startOnLoad: false,
+      securityLevel: "loose",
+      theme: "base",
+      themeVariables: {
+        fontFamily: "inherit",
+        ...(isDark() ? palette.dark : palette.light),
+      },
+      flowchart: { useMaxWidth: true },
+    });
+  }
+
+  async function renderNode(container: HTMLElement): Promise<void> {
+    const source =
+      container.dataset.mermaidSource ?? container.textContent ?? "";
+    container.textContent = source;
+    delete container.dataset.processed;
+    try {
+      await mermaid.run({ nodes: [container] });
+    } catch {
+      container.textContent = source;
+      container.dataset.mermaidError = "true";
+    }
+  }
+
+  function renderMermaid(): void {
     const blocks = document.querySelectorAll<HTMLElement>(
       ".app-prose pre > code.language-mermaid, .app-prose pre[data-language='mermaid'] > code",
     );
     if (!blocks.length) return;
 
-    for (const [index, code] of Array.from(blocks).entries()) {
+    for (const code of Array.from(blocks)) {
       const pre = code.parentElement;
       if (!pre || pre.dataset.mermaidRendered === "true") continue;
       const source = code.textContent ?? "";
       const container = document.createElement("div");
       container.className = "mermaid my-6 overflow-x-auto text-center";
+      container.dataset.mermaidSource = source;
       container.textContent = source;
       pre.replaceWith(container);
       pre.dataset.mermaidRendered = "true";
-      try {
-        await mermaid.run({ nodes: [container] });
-      } catch {
-        container.textContent = source;
-        container.dataset.mermaidError = "true";
-      }
-      void index;
+      void renderNode(container);
     }
   }
 
+  function rerenderMermaid(): void {
+    initializeMermaid();
+    document
+      .querySelectorAll<HTMLElement>(".mermaid[data-mermaid-source]")
+      .forEach(container => {
+        void renderNode(container);
+      });
+  }
+
+  initializeMermaid();
   renderMermaid();
-  document.addEventListener("astro:page-load", renderMermaid);
+  document.addEventListener("astro:page-load", () => {
+    initializeMermaid();
+    renderMermaid();
+  });
+  document.addEventListener("themechange", rerenderMermaid);
 </script>
