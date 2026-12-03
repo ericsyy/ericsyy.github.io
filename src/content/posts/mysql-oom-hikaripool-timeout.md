@@ -1,389 +1,84 @@
 ---
-title: "MySQL OOM 导致 HikariPool 连接超时：调度接口 30 秒超时排查全记录（页缓存 / swappiness / O_DIRECT）"
-description: "K8s 中 mysql-0 被 OOMKill 引发 mine-dispatch HikariPool 连接耗尽、接口 30s 超时。从 cgroup 页缓存、swappiness=0、THP、O_DIRECT 到大表扫描的三轮排查与修正链。"
+title: "调度平台接口超时排查经过"
+description: "一次从 HikariPool 连接超时追到 MySQL 容器被 OOMKill、再追到文件页缓存与内核参数的排查经过。按时间线记录当时看到的证据、做过的判断，以及几度推翻自己的过程。"
 pubDatetime: 2026-12-03T19:53:00+08:00
+modDatetime: 2026-12-03T20:08:00+08:00
 tags:
   - "MySQL"
+  - "K8s"
   - "OOM"
   - "HikariPool"
-  - "K8s"
-  - "页缓存"
-  - "Ceph"
   - "排障"
 ---
 
-> 排查时间：2026-12-03 17:13~17:33（GMT+8）
-> 排查范围：master-01/02/03（10.10.10.51~53）、srs（10.10.10.54）、大屏（10.10.10.55）
-> 涉及业务：mine-prod（调度平台）、middlewares-system（中间件）、logging-system（ELK）、rook-ceph（分布式存储）
+17:13 左右，调度平台的接口开始报错。网关上 `/dispatch-center/vehicle/task/status` 的请求一直在进来，但转发到后端之后就卡住。我先看的是 mine-dispatch 的日志，里面反复出现 `HikariPool-1 - Connection is not available, request timed out after 30000ms`，堆栈落在 `VehicleMapper.selectList`。十分钟里，两个正常副本分别报了 758 次和 2448 次同样的错。
 
-## 0. 一页速查
+我第一反应不是去翻业务代码。因为两个副本同时报连接池超时，说明这不像某个实例自身的问题，更像是它们共同依赖的那个东西出了问题。对 Java 服务来说，`Connection is not available` 只说明“拿不到数据库连接”，它本身不区分是连接泄漏、数据库变慢，还是数据库进程已经不在了。所以我没急着改 Hikari 参数，而是先去看数据库还活着没有。
 
-| 现象 | 先查什么 | 怎么处理 |
-| --- | --- | --- |
-| 接口 30s 超时，报 `Connection is not available` | `kubectl logs` 看 mine-dispatch；`kubectl get pod mysql-0` 看 LASTSTATE | 确认 MySQL 是否 OOMKilled 重启；临时把 Hikari `connectionTimeout` 降到 5~10s 快速失败 |
-| `Memory cgroup out of memory: Killed process mysqld` | `dmesg -T \| tail`、`mysql-0` 的 cgroup `memory.usage_in_bytes` / `cache` / `rss` | 区分是匿名内存还是文件页缓存膨胀；本例是 page cache 5.95G + rss 2.52G 打满 8Gi |
-| 内存自动恢复、接口自愈 | `restartCount`、启动时间 | 是 K8s `restartPolicy: Always` 自动拉起，不是问题消失，15 分钟内内存会回到高位 |
-| 页缓存只增不减 | `vm.swappiness`、cgroup `memory.swappiness` | 宿主机 swappiness 0 → 10~30，让内核回收文件页 |
-| 同一份数据缓存两遍 | `innodb_flush_method`、`innodb_buffer_pool_size` | `fsync` → `O_DIRECT`，绕过 OS page cache |
-| 内存被透明大页吃掉 | `/sys/kernel/mm/transparent_hugepage/enabled`、`rss_huge` | 关闭 THP（`never`），本例约 1.38G |
-| 页缓存被大查询灌满 | `performance_schema` digest、慢查询日志 | 改 `LIKE` 为范围比较、补索引、xxl_job_log 降频/清理 |
-| Ceph `HEALTH_ERR` 加剧 IO 抖动 | `ceph status`、`ceph pg` | 处理 mon 空间、修复 inconsistent PG、安排深度 scrub |
+排查范围是 master-01/02/03（10.10.10.51~53）、srs（10.10.10.54）和大屏（10.10.10.55），涉及 mine-prod、middlewares-system、logging-system 和 rook-ceph 几个命名空间。
 
-```mermaid
-flowchart TD
-    A[大表扫描 / 全表扫描] --> B[.ibd 文件页大量读入 cgroup page cache]
-    B --> C[mysql-0 cgroup 8Gi 内存打满]
-    C --> D[memory cgroup OOMKill mysqld]
-    D --> E[JDBC 连接全部断开]
-    E --> F[HikariPool 无可用连接, 等待 30s]
-    F --> G[调度接口 /dispatch-center/vehicle/task/status 超时]
-    D --> H[K8s restartPolicy Always 自动拉起]
-    H --> I[接口自愈, 但内存 15 分钟回到 8.57G]
-    J[Ceph HEALTH_ERR / iowait 29.3%] --> C
-```
+## 先看应用，再越过应用
 
-## 1. 结论摘要（最终版）
+我把 `kubectl get pod mysql-0` 拉出来时，LASTSTATE 已经是 OOMKilled，restartCount 是 2，最近一次启动时间是 17:17:36。dmesg 里对应着一行：`17:16:17 ib_srv_lock_to invoked oom-killer`，随后 `Memory cgroup out of memory: Killed process 2187 (mysqld) anon-rss:8284600kB`。再往前翻，11 月 25 日 17:06:54 也有过一次几乎一模一样的记录，被杀的是另一个 mysqld 进程。
 
-**接口超时的直接原因**：调度服务 mine-dispatch 的数据库连接池（HikariPool）耗尽，获取连接等待 30 秒后超时，报 `Connection is not available, request timed out after 30000ms`。10 分钟内两个正常副本分别报错 758 次和 2448 次。
+证据链到这里已经闭合了：MySQL 被 cgroup 杀掉，重启的那几十秒里 JDBC 连接全部断开，Hikari 池里剩下的连接要么失效要么还没建好，请求拿不到连接就一直等到 30 秒超时。应用侧的报错是结果，不是原因。
 
-**根本原因**：MySQL 容器（mysql-0）内存溢出被 OOMKill 反复杀死重启。
+同一时间我还看到 Ceph 处于 `HEALTH_ERR`：mon b/c 各剩 21% 空间，有 2 个 scrub errors，PG 1.a 和 1.18 inconsistent。Ceph 承载着 MySQL、Kafka、Redis、ES 的 PVC，我把它记成了加剧因素——存储抖动会放大 InnoDB 的锁等待，而 OOM 的触发点恰好是 `ib_srv_lock_to`。但我没有把它当成主因，因为 OOM 的调用栈最终指向的是内存申请，不是 IO 超时。这个区分后来证明是重要的。
 
-- 12-03 17:16:17：`Memory cgroup out of memory: Killed process 2187 (mysqld) anon-rss:8284600kB`，触发点 `ib_srv_lock_to`，内存打满 8Gi limit。
-- 历史同样故障：11-25 17:06:54 也 OOMKill 一次。mysql-0 当前 restartCount=2。
-- MySQL 重启瞬间所有 JDBC 连接断开 → 连接池拿不到连接 → 所有调度接口超时。
+顺手还看到 mine-system 在 CrashLoopBackOff，已经重启了 75/82 次。它和这次超时不是一回事：数据库不可用时，它启动 30 秒内 HikariPool 起不来，liveness 探针 timeout 只有 5 秒，于是被反复杀掉。还有两个 27 天前的 xxljob-clean 遗留 Error 任务，以及几个长期累积重启的中间件 Pod。这些我都记下了，但没让它们干扰主线。
 
-**当前状态**：MySQL 已于 17:17:36 重启恢复，接口实测 HTTP 200 / 0.029s，业务已恢复。但根因未消除，**问题必然复发**。
+## 第一次以为找到了答案
 
-## 2. 完整故障链（证据）
+17:17:36 MySQL 被自动拉起后，我马上验了一下：`/actuator/health` 返回 200，业务接口也返回 200、0.029 秒。看起来恢复了。
 
-### 2.1 应用层 —— 连接池耗尽
+当时我给出的结论很直接：memory limit 只有 8Gi，而 `innodb_buffer_pool_size` 配了 4G，`max_connections` 600，实际连接峰值才 86。于是我想了两件事——把 limit 提到 12~16Gi，同时把 buffer pool 降到 2~3G，给连接和临时表留空间。这个判断在当时的信息下是顺理成章的：内存打满了，不是加配额就是降占用。
 
-- mine-dispatch 日志堆栈：
-  `HikariPool-1 - Connection is not available, request timed out after 30000ms`
-  `CannotGetJdbcConnectionException` @ `VehicleMapper.selectList`
-- 网关日志持续收到 `/dispatch-center/vehicle/task/status` 请求，转发后卡在后端。
+我还想过把 Hikari 的 `connectionTimeout` 从 30 秒改成 5~10 秒，让故障发生时快速失败。但想了想，这只是让超时来得更快，数据库不在了还是不在了，它没有解决任何根因，所以先放下了。
 
-### 2.2 数据库层 —— MySQL OOMKill（核心根因）
+真正让我对这个结论产生怀疑的，是 master-01 的内存状况：48 核、62G 内存，已用 33G，节点 memory limit 已经超分 87%（55528Mi/64000Mi）。把 MySQL 的 limit 再往上抬，只是把压力从容器转移给宿主机。我不太愿意把这个当成答案。
 
-- `kubectl get pod mysql-0`：LASTSTATE = **OOMKilled**，restartCount = 2，最近启动 2026-12-03T09:17:36Z（即 17:17:36 北京时间）。
-- dmesg 证据：
+## 自愈是假象
 
-```text
-[四 12月 3 17:16:17] ib_srv_lock_to invoked oom-killer ... oom_score_adj=873
-Memory cgroup out of memory: Killed process 2187 (mysqld) total-vm:30599948kB, anon-rss:8284600kB
-[三 11月25 17:06:54] 同样记录，Killed process 17670 (mysqld) anon-rss:8300272kB
-```
+后来你反馈说，什么都没做接口也自己恢复了。这句话让我回头重新看了一遍。
 
-- 内存配置：`innodb_buffer_pool_size=4G`、`max_connections=600`、memory limit **8Gi**、oom_score_adj=873（极易被选中杀死）。
-- 重启期间 socket 消失：`Can't connect to local MySQL server through socket '/var/lib/mysql/mysqld.sock'`。
+恢复不是因为问题消失，而是因为 K8s 的 `restartPolicy: Always` 把被 OOMKill 的容器重新拉了起来。重启清空了内存，接口自然就通了。但 17:33 再采样时，mysql-0 的 cgroup 内存又回到了 8.57G——limit 是 8Gi，99.8% 已经用掉，只剩约 16MB。其中 cache 5.95G，rss 2.52G。两次采样间隔几分钟都稳定在这个高位，说明这不是一个瞬时尖峰，而是一个稳态。
 
-### 2.3 系统层 —— 内存超分与 IO 抖动
+看到这组数字，我才发现自己前面盯着 `anon-rss` 看是有盲区的。OOM 日志里写的是 `anon-rss:8284600kB`，容易让人以为内存都被进程自己吃掉了；但 cgroup 的 `cache` 有 5.95G，那是文件页缓存。它们同样计入容器的内存限额。换句话说，MySQL 并不是“内存泄漏”，是它读文件产生的页缓存把限额撑爆了。
 
-- master-01：48 核，内存 62G（已用 33G），节点 memory limit 已超分 **87%**（55528Mi/64000Mi）。
-- 观测到 iowait 峰值 **29.3%**（`%wa`），周期性磁盘 IO 压力峰值。
-- master-02 内存 43G/62G、master-03 内存 44G/62G，均偏紧。
+## 重新看内存：被忽略的页缓存
 
-### 2.4 存储层 —— Ceph 集群 HEALTH_ERR（加剧因素）
+dmesg 里的调用栈其实早就写明白了：`mem_cgroup_try_charge → add_to_page_cache_lru → iomap_readpages → xfs_filemap_fault → __do_page_fault`。这是在读取 `.ibd` 数据文件发生缺页、申请页缓存时失败，不是常规意义上的堆内存增长。我之前只看了 `oom-killer` 那行，没细看括号里的路径，这是这次排查里最实在的一个失误。
 
-```text
-health: HEALTH_ERR
-  mons b,c are low on available space (各剩 21%)
-  2 scrub errors
-  Possible data damage: 2 pgs inconsistent (pg 1.a、1.18)
-```
+再看数据规模：`/opt/mysql/data` 有 88GB，`.ibd` 文件 2357 个，还有 136 个 `mine_ids_map_engine_xxx` 动态库，每个约 17MB、17 张表。buffer pool 只有 4G。数据远大于缓冲池，查询不断地从磁盘把文件页读进来，页缓存就在 cgroup 里累积，直到撞上 8Gi。
 
-Ceph 承载 MySQL/Kafka/Redis/ES 等 PVC，存储层异常放大了数据库写入延迟与 InnoDB 锁等待（OOM 触发点正是 `ib_srv_lock_to`）。
+那到底是谁在把这些页读进来的？performance_schema 的 digest 给了答案：`weigh_record` 被执行 1211 次，累计扫描 96,281,766 行，单次约 8 万行；`xxl_job_log` 的告警扫描执行 86 次，累计扫描 80,063,935 行，慢查询日志里实测 `Query_time 11.8s，Rows_examined 937423`。这两类大扫描就是持续往页缓存里灌数据的推手。再加上 1 秒级的 FIX_RATE 任务和当天 3.1 万次失败重试，写入和扫描互相放大。
 
-## 3. 第一轮判断：扩容 + 降 buffer pool + 修 Ceph（后来部分作废）
+至于为什么两次都在 17 点附近，我查了定时快照（在凌晨 2 点）和 xxl-job 的 cron（没有 17 点的任务），都排除了。现在想起来，这更像是内存长期贴着上限走，恰好在某个大查询触发缺页时越过了临界点。“间隔 8 天”只是表象，不是规律。
 
-> 这一轮是当时的现场结论，保留是为了看清判断是怎么一步步被推翻的。带【作废】标记的最终结论见第 7 节。
+## 第二次推翻自己：buffer pool 不是问题
 
-### 3.1 紧急止血（当时方案）
+到这里我又回头看了一眼自己最早那个“降 buffer pool”的判断，发现它站不住。
 
-1. **解除 MySQL 内存 OOM 风险**（二选一或组合）：
-   - 提高 memory limit：8Gi → **12~16Gi**（需先确认节点内存余量，master-01 已超分 87%，建议同时评估迁移或扩容）。
-   - 降低内存占用：`innodb_buffer_pool_size` 4G → **2~3G**（当时判断“当前实际 buffer 数据仅 927MB，4G 明显偏大”）；`max_connections` 600 → **200~300**（实测峰值仅 86）。
-   - 原则：buffer pool 设为容器 limit 的 50%~60%，预留连接与临时表内存。
+我查了 `Innodb_buffer_pool_reads` 是 94635，`Innodb_buffer_pool_read_requests` 是 2.57 亿，算下来命中率 99.96%，free pages 还有 61%。也就是说，buffer pool 根本不是“太小导致大量读盘”，它工作得很好。真正的问题是同一份数据被缓存了两遍：InnoDB buffer pool 里一份，OS page cache 里还有一份。
 
-```bash
-kubectl -n middlewares-system edit deploy mysql-0   # 或对应 statefulset
-# 修改 resources.limits.memory，以及 my.cnf 中 innodb_buffer_pool_size / max_connections
-```
+既然如此，降 buffer pool 反而会降低命中率、增加磁盘 IO，方向是错的。我第一次给出的“4G 偏大，降到 2~3G”就这样作废了。唯一保留下来的前提是：如果先改成绕过页缓存的 IO 方式，再适度降低 buffer pool 才可能有意义——但那是另一套前提，不能混为一谈。
 
-2. **降低 mysqld 被 OOM 选中的概率**：调低 oom_score_adj（容器内设为 -500 左右，需平台支持），让 DB 在内存紧张时优先保住。
-3. **清理/重建异常 Pod**：
+## 顺着页缓存继续往下挖
 
-```bash
-kubectl -n mine-prod delete pod mine-dispatch-86c5b5f76-hlwhv
-kubectl -n mine-prod delete pod -l app=mine-system        # 待 DB 稳定后观察是否自行恢复
-kubectl -n mine-prod delete pod -l job-name=xxljob-clean   # 清理遗留 Error 任务
-```
+既然矛盾在“页缓存只增不减”，下一个问题自然就是：内核为什么没把它回收掉？
 
-4. **连接池快速失败 + 保活**：将 Hikari `connectionTimeout` 从 30s 调到 **5~10s**，并开启 `keepaliveTime` / `connectionTestQuery`，避免 DB 重启后连接僵死拖垮整个接口（快速失败优于长时间挂起）。
+答案在 `vm.swappiness`。宿主机全局是 0，cgroup 的 `memory.swappiness` 也跟着是 0。在 cgroup v1 里这个值会抑制内核回收文件页，即使 cgroup 内存逼近 limit，也倾向于直接 OOM 而不是去回收那 4.4G 的 active_file。这不是 MySQL 的配置问题，是系统级设置不当。把 swappiness 调到 10~30，内核就会在紧张时主动丢掉可回收的文件缓存。本机 Swap 是 0，所以不用担心换页带来的副作用。
 
-### 3.2 根因修复（短期，1~3 天）
+再往下看，是 `innodb_flush_method=fsync`。它意味着 InnoDB 走 buffered I/O，数据同时留在 buffer pool 和 OS page cache 里。改成 `O_DIRECT` 之后，InnoDB 绕过页缓存直接读写裸设备，容器里的 cache 应该能从 5.5G 降到几百 MB 级。底层是 `/dev/rbd0` 加 XFS，Ceph RBD 对 O_DIRECT 是兼容的，只是改完要观察写性能，当前 `io_capacity=200` 偏低，可能要往上调。
 
-1. **修复 Ceph HEALTH_ERR**：
-   - mon b/c 空间 21%：清理 mon 目录历史日志/归档，或扩容 mon 所在磁盘。
-   - 修复不一致 PG（先确认无重要数据损坏、做好备份）：
+还有一处是 THP。`/sys/kernel/mm/transparent_hugepage/enabled` 是 `[always]`，mysqld 的 `rss_huge` 有 1.38GB。这部分内存被透明大页占着，会带来内存膨胀和分配延迟。MySQL 官方本来就不建议开 THP，关掉能省下大约 1.3G。
 
-```bash
-kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph pg repair 1.a
-kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph pg repair 1.18
-```
+这三点加在一起，才让我觉得找到了不靠扩容的路子：先让内核愿意回收缓存，再别让数据库制造重复缓存，最后把透明大页关掉。SQL 那边的高扫描也要治，但那属于触发源，不是内存本身为什么收不回来。至于删历史数据，我算了一下，`dispatch_command` 4.6G 数据加 2.5G 索引，`dispatch_flow` 1.7G 加 2.5G，都是业务数据，不能随手删；136 个动态库加起来约 2.3G，最多也就释放几个 G，和前面几项不是一个量级。
 
-   - 安排深度 scrub 消除 scrub errors。
+## 收尾
 
-2. **治理慢查询与锁竞争**：开启 MySQL 慢查询日志，重点排查 `VehicleMapper.selectList` 等高频查询，补齐索引；`ib_srv_lock_to` 表明存在长事务/锁等待，需定位具体 SQL。
-3. **修正 mine-system 探针**：`initialDelaySeconds` 30 → **60~90s**，避免 DB 慢启动或重启时被探针误杀形成 CrashLoopBackOff。
-4. **均衡节点负载**：master-01 内存 limit 超分 87%，梳理 requests/limits，将部分工作负载迁移至余量较多的节点。
+业务在 17:17:36 之后就恢复了，Health check 0.011~0.226 秒，业务接口 0.029 秒，Threads_connected 86 / 600。但写下这些不是为了记住某条命令，也不是为了给这个现场留一份配置档案。
 
-### 3.3 长期加固（1~2 周）
+这次我几次把表象当成了根因：看到连接池超时，先怀疑应用；看到 OOM 日志里的 `anon-rss`，以为都是进程自己吃的；看到 buffer pool 4G，觉得它太大。每一次判断在当时都合理，但都只在某一层信息下成立。真正让我往前走一步的，不是换了工具，而是逼自己多问一句——我看到的是结果，还是原因？
 
-1. MySQL 高可用（主从/InnoDB Cluster），消除单点重启导致的全局接口超时。
-2. 网关层引入熔断降级（Sentinel / Resilience4j），DB 异常时快速降级返回，而非 30s 挂起。
-3. 完善监控告警：MySQL OOM/内存水位、HikariPool 活跃连接数、Ceph health、节点 iowait、Pod CrashLoopBackOff。
-4. 建立 Ceph 容量巡检与 PG 一致性例行检查。
-5. 定期清理 xxl-job 日志、ES 历史索引，释放存储。
-
-## 4. 第二轮深挖：为什么会自动恢复 / 真正根因
-
-> 用户反馈未做任何操作接口即自行恢复。经二次深挖，“自愈”是 K8s 把 OOMKill 的容器按 `restartPolicy: Always` 自动拉起所致（重启清空内存后接口恢复），并非问题消失。
-
-### 4.1 直接根因：MySQL 容器内“页缓存”撑爆 8Gi 内存限额
-
-OOM 调用栈证据（dmesg）：
-
-```text
-ib_srv_lock_to invoked oom-killer ... oom_score_adj=873
-  → mem_cgroup_try_charge → add_to_page_cache_lru
-  → iomap_readpages → xfs_filemap_fault → __do_page_fault
-```
-
-即 MySQL 线程**读取 .ibd 数据文件发生缺页、申请页缓存时，cgroup 内存不足被 OOMKill**——不是传统意义的“内存泄漏”，而是文件页缓存计入容器内存限额导致。
-
-mysql-0 的 cgroup v1 内存实测（重启后 15 分钟，17:33 采样）：
-
-```text
-limit:      8589934592  (8Gi)
-usage:      8574029824  (8.57GB —— 已用到 99.8%，仅剩约 16MB)
-max_usage:  8574791680
-cache:      5949509632  (5.95GB —— 文件页缓存!)
-rss:        2519183360  (2.52GB —— 含 4G buffer pool)
-active_file:约 4.9GB
-```
-
-**cache(5.95G) + rss(2.52G) ≈ 8.5G，正好卡死在 8Gi limit 上。** 两次采样间隔数分钟内存稳定在 8.57G 高位，说明已到稳态、随时可能再次 OOM。
-
-### 4.2 为何页缓存这么大：88GB 数据 + 2357 个表空间 + 4G buffer pool 严重不匹配
-
-```text
-/opt/mysql/data  = 88GB
-.ibd 文件数量    = 2357 个
-动态库数量       = 136 个 mine_ids_map_engine_xxx（每个约 17MB / 17 张表）
-innodb_buffer_pool_size = 4G
-```
-
-数据远大于 buffer pool → 查询频繁从磁盘读入 .ibd 文件页 → 页缓存在 cgroup 内累积 → 触顶 OOM。
-
-### 4.3 触发 OOM 的元凶 SQL：两个灾难级全表扫描（performance_schema digest 实证）
-
-```text
-SELECT ... FROM weigh_record(过磅记录)
-  执行 1211 次，累计扫描 96,281,766 行(约9600万)，单次约 8 万行
-
-SELECT id FROM xxl_job_log WHERE ... (xxl-job 告警扫描)
-  执行 86 次，累计扫描 80,063,935 行，单次 593ms、扫描 93 万行
-  （慢查询日志实测：Query_time 11.8s，Rows_examined 937423）
-```
-
-另有 1 秒级高频定时任务持续写 xxl_job_log（今日 handle_code=0 失败 31111 次），放大扫描与写入压力。这两类大扫描正是把磁盘页不断灌入页缓存、撑爆内存的直接推手。
-
-### 4.4 关于“为何总在 17 点 / 间隔 8 天”的说明
-
-已排除定时快照（凌晨 2 点）、xxl-job cron（无 17 点任务）。两次 OOM 时间（11-25 17:06、12-03 17:16）更可能是**内存增长到临界点后，恰逢某个大查询触发缺页**所致，属“量变到质变”的随机触发点，非固定定时任务。关键是内存长期贴着 8Gi 上限运行，任何一次大表扫描都可能成为压垮点。
-
-### 4.5 当时给出的整改（后来被第三轮修正）
-
-1. **【立即】给页缓存留出空间**：将 mysql-0 memory limit 从 8Gi 提升到 **16Gi**（request 同步）——因为 5.95G 是文件页缓存，属正常且有益的内存使用，不是泄漏。
-2. **【立即】抑制大表扫描**：为 `weigh_record` 和 `xxl_job_log` 补索引 / 限制查询范围 / 分页，消除单次扫描 8~90 万行的全表扫描；清理或归档历史数据。
-3. **【短期】收敛 buffer pool 与数据量**：88GB 数据配 4G buffer pool 严重不足，若内存加到 16Gi，可将 buffer pool 提到 8~10G 提升命中率、反降磁盘读；同时清理 136 个动态库中的历史库。
-4. **【短期】降低高频任务写入**：xxl-job 多个 FIX_RATE=1s 任务 + 今日 3.1 万次失败重试，评估降频并修复失败原因。
-5. **【验证】重启只是临时止血**：K8s 自动拉起后内存 15 分钟内即回到 8.57G 高位，不整改必然复发。
-
-## 5. 第三轮深挖：不靠“加内存”的治本方案
-
-> 用户指出：提升 memory limit 只是把压力转移给宿主机，非根本解决。此轮从“页缓存为何不可回收”和“能否不让页缓存产生”两个角度深挖，找到三个不依赖扩容的治本手段。
-
-### 5.1 关键发现：文件页缓存“只增不减”的真正原因是 swappiness=0
-
-实测：
-
-```text
-宿主机全局 vm.swappiness   = 0
-cgroup memory.swappiness   = 0   （跟随宿主机，来自系统级设置）
-mysql cgroup: cache 5.51G, rss 2.94G, active_file 4.43G, inactive_file 1.09G
-```
-
-cgroup v1 中 swappiness=0 会抑制内核回收 page cache（文件页），即使 cgroup 内存逼近 limit 也倾向于直接 OOM，而不是回收那 4.4G 的 active_file。这是配置不当，不是 MySQL 的问题。
-
-**治本方案 A（推荐，零扩容、零业务改动）**：将宿主机 `vm.swappiness` 从 0 调到 10~30（或 mysql 对应 cgroup swappiness），让内核在内存紧张时主动回收文件页缓存。
-
-```bash
-sysctl -w vm.swappiness=10       # 三台 master 均需设置
-echo 'vm.swappiness = 10' >> /etc/sysctl.conf
-# cgroup v1 需单独设置（若内核支持）:
-# echo 10 > /sys/fs/cgroup/memory/kubepods.slice/.../memory.swappiness
-```
-
-风险：极低。注意此值也影响 swap 倾向，但本机 Swap=0，无副作用；只是让内核更愿意丢掉可回收的文件缓存。这一项就可能单独消除 OOM。
-
-### 5.2 关键发现：innodb_flush_method=fsync 导致“双重缓存”
-
-```text
-innodb_flush_method = fsync   （buffered I/O）
-数据同时驻留：InnoDB buffer pool 4G + OS page cache 5.5G = 同一份数据缓存两遍
-```
-
-**治本方案 B（推荐，零扩容，需重启 MySQL 一次）**：改为 `O_DIRECT`：
-
-```ini
-# /etc/mysql/conf.d/mysql.cnf
-innodb_flush_method = O_DIRECT
-```
-
-效果：InnoDB 绕过 OS page cache 直接读写裸设备，page cache 不再随查询膨胀，容器内 cache 从 5.5G 降到几百 MB 级。这是数据库场景标准最佳实践，直接消除“双重缓存”这个根本原因。
-
-注意：底层是 `/dev/rbd0` + XFS（Ceph RBD），O_DIRECT 完全兼容；改后需观察写性能（io_capacity=200 偏低，可视情况提到 500~1000）。
-
-### 5.3 关键发现：THP 透明大页全局开启
-
-```text
-/sys/kernel/mm/transparent_hugepage/enabled = [always] madvise never
-mysqld rss_huge = 1.38GB （1.38G 内存被透明大页占用）
-```
-
-MySQL 官方明确建议关闭 THP（会导致内存膨胀和分配延迟）。
-
-**治本方案 C（宿主机级，需重启相关服务生效）**：
-
-```bash
-echo never > /sys/kernel/mm/transparent_hugepage/enabled
-echo never > /sys/kernel/mm/transparent_hugepage/defrag
-```
-
-收益：减少约 1.3G 内存占用与分配抖动。
-
-### 5.4 触发源治理（无需扩容，需改 SQL/配置）
-
-performance_schema 实测的高扫描查询（这些把磁盘页源源不断灌入 page cache）：
-
-```text
-xxl_job_log 告警扫描：688 次，累计扫描 6.41 亿行（单次约 93 万行）
-weigh_record：WHERE record_time LIKE ? 对时间字段做字符串匹配 → 必然全表扫描，6656 次扫描 5.29 亿行
-excavator_history：7298 次扫描 2.72 亿行
-```
-
-- 修 `record_time LIKE ?` 为时间范围比较（`>= AND <`），并为 `record_time`、`excavator_id+event_time` 建索引。
-- `xxl_job_log` 只保留 24h（93 万行 / 932MB），告警扫描加索引或降低扫描频率。
-- 1 秒级 FIX_RATE 任务过多（今日失败 3.1 万次），评估降频。
-
-### 5.5 数据可清理量评估（有限，非主要矛盾）
-
-- 最大表 `dispatch_command` 4.6G 数据 + 2.5G 索引（2618 万行）、`dispatch_flow` 1.7G + 2.5G（2620 万行）——这两张表占数据大头，但属于业务数据，需业务确认归档策略，不可直接删。
-- 136 个 `mine_ids_map_engine_xxx` 历史动态库（约 2.3G），可按日期清理旧库。
-- 结论：靠删数据最多释放几个 G，不如方案 A/B/C 直接。
-
-### 5.6 缓冲池命中率实测：推翻“buffer pool 太小导致大量读盘”
-
-```text
-Innodb_buffer_pool_reads   = 94635
-Innodb_buffer_pool_read_requests = 2.57 亿
-命中率 ≈ 99.96%，free pages 61%
-```
-
-所以“buffer pool 4G 太小导致大量读盘”的判断**不成立**。真正矛盾是缓存重复与不可回收，不是 buffer pool 容量。
-
-## 6. 修正与作废清单
-
-| 早期结论 | 最终判定 | 原因 |
-| --- | --- | --- |
-| 降 `innodb_buffer_pool_size` 4G → 2~3G | **作废**（仅作为 O_DIRECT 之后的组合手段） | 会降低命中率、增加磁盘 IO；命中率实测 99.96%，不是瓶颈 |
-| “buffer pool 4G 太小导致大量读盘” | **作废** | 实测命中率 99.96%、free pages 61% |
-| “接口自己恢复了，问题消失” | **作废** | 是 K8s `restartPolicy: Always` 拉起，15 分钟内内存回到 8.57G |
-| 提 memory limit 8Gi → 16Gi | **降级为兜底** | 治标不治本，压力转移给宿主机；先做 swappiness / O_DIRECT / THP |
-| 优先清理历史数据 | **非主要矛盾** | 最多释放几个 G，不如方案 A/B/C 直接 |
-| `innodb_flush_method=O_DIRECT` | **保留，强烈推荐** | 直接消除“双重缓存”这一根本原因 |
-
-## 7. 推荐执行顺序（当前最终版）
-
-1. **立即、零风险**：方案 A（`vm.swappiness` 0→10）+ 方案 C（关闭 THP）——宿主机层面，不改应用。
-2. **窗口期重启一次 MySQL**：方案 B（`innodb_flush_method=O_DIRECT`）——最直接的治本，消除双重缓存。
-3. **随后**：治理四条高扫描 SQL（改 `LIKE`、补索引、降频）。
-4. **最后评估**：若做完 1~3 内存仍频繁触顶，再考虑把 limit 从 8Gi 适度上调（此时属于兜底而非主方案），或降低 buffer pool 到 2~3G（在 O_DIRECT 下减少匿名内存，与方案 B 配合而非替代）。
-
-## 8. 其他发现的异常（非本次超时主因，建议一并处理）
-
-| 异常项 | 状态 | 说明 |
-| --- | --- | --- |
-| mine-system（2 副本） | CrashLoopBackOff，重启 75/82 次 | DB 不可用时启动 30s 内 HikariPool 未就绪，liveness 探针（initialDelay 30s / timeout 5s）失败被反复杀死；nacos 中 system-manage 实例为空 |
-| mine-dispatch-...-hlwhv | ContainerStatusUnknown，Exit 137 | 被驱逐/OOM 迹象，建议清理重建 |
-| xxljob-clean（2 个） | Error | 27 天前的遗留失败任务 |
-| wicri-redis-ha server/haproxy | Init:Error（历史） | 当前 3/3 Running，日志为正常 SIGTERM 滚动更新，非本次主因 |
-| 多个中间件 Pod | 重启 15~45 次 | 长期运行累积，建议评估稳定性 |
-
-## 9. 验证结果
-
-| 检查项 | 结果 |
-| --- | --- |
-| MySQL 状态 | 已重启恢复，Threads_connected 86 / max 600，响应正常 |
-| dispatch 健康检查 | `10.10.10.48:8334/actuator/health` → HTTP 200，0.011~0.226s |
-| 业务接口 | `/dispatch-center/vehicle/task/status` → HTTP 200，0.029s，返回正常 JSON |
-| 风险提示 | 根因（MySQL 内存 limit 偏小 + Ceph 异常）未消除，未处理前仍会复发 |
-
-## 10. 命令速查
-
-### K8s / MySQL
-
-```bash
-kubectl -n middlewares-system get pod mysql-0 -o wide
-kubectl -n middlewares-system describe pod mysql-0 | grep -A3 'Last State'
-kubectl -n middlewares-system logs mysql-0 --previous | tail -100
-kubectl -n mine-prod logs deploy/mine-dispatch --since=30m | grep HikariPool
-kubectl get nodes -o custom-columns=NAME:.metadata.name,CPU:.status.capacity.cpu,MEM:.status.capacity.memory
-dmesg -T | grep -i -E 'oom|killed process'
-```
-
-### cgroup v1 内存
-
-```bash
-cat /sys/fs/cgroup/memory/kubepods/.../mysql-0/memory.limit_in_bytes
-cat /sys/fs/cgroup/memory/kubepods/.../mysql-0/memory.usage_in_bytes
-cat /sys/fs/cgroup/memory/kubepods/.../mysql-0/memory.stat
-cat /sys/fs/cgroup/memory/kubepods/.../mysql-0/memory.swappiness
-```
-
-### 内核与数据库参数
-
-```bash
-sysctl vm.swappiness
-cat /sys/kernel/mm/transparent_hugepage/enabled
-mysql -e "SHOW VARIABLES LIKE 'innodb_flush_method'; SHOW VARIABLES LIKE 'innodb_buffer_pool_size';"
-mysql -e "SHOW GLOBAL STATUS LIKE 'Innodb_buffer_pool_read%';"
-```
-
-### Ceph
-
-```bash
-kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph status
-kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph pg ls inconsistent
-kubectl -n rook-ceph exec deploy/rook-ceph-tools -- ceph pg repair 1.a
-```
-
-## 11. 复盘
-
-1. **“自愈”不等于恢复**：K8s 自动拉起只是清空内存，指标回到原点后必然复发。看到 `restartCount` 增长就要当成未闭环故障。
-2. **容器内存 = RSS + 文件页缓存**：数据库场景下 `cache` 往往比 `rss` 更大；只看 RSS 会误判成“没泄漏啊”。
-3. **排查结论要带证据链**：`dmesg` 调用栈里的 `add_to_page_cache_lru` 直接指向 page cache，`performance_schema` digest 直接指向大扫描，比“感觉内存不够”靠谱得多。
-4. **警惕自己推翻自己**：第一轮“降 buffer pool”和第三轮“O_DIRECT 后可适度降 buffer pool”看似矛盾，实际是前提变了。留修正链比只留最终答案更有价值。
-5. **治本顺序**：先改内核与 IO 路径（swappiness / O_DIRECT / THP），再改 SQL，最后才谈扩容。
+换成任何一套系统，连接池超时都只是结果。真正该问的是：上游为什么断。写下这次经过，是希望下次再看到类似报错时，我能更早一点问出这个问题。
