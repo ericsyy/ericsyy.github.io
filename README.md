@@ -1,166 +1,178 @@
-# AstroPaper 📄
+# 技术手记
 
-![AstroPaper](public/default-og.jpg)
-[![Figma](https://img.shields.io/badge/Figma-F24E1E?style=for-the-badge&logo=figma&logoColor=white)](https://www.figma.com/community/file/1356898632249991861)
-![Typescript](https://img.shields.io/badge/TypeScript-007ACC?style=for-the-badge&logo=typescript&logoColor=white)
-![GitHub](https://img.shields.io/github/license/satnaing/astro-paper?color=%232F3741&style=for-the-badge)
-[![Conventional Commits](https://img.shields.io/badge/Conventional%20Commits-1.0.0-%23FE5196?logo=conventionalcommits&logoColor=white&style=for-the-badge)](https://conventionalcommits.org)
-[![Commitizen friendly](https://img.shields.io/badge/commitizen-friendly-brightgreen.svg?style=for-the-badge)](http://commitizen.github.io/cz-cli/)
+个人博客：技术笔记为主，也记录工具折腾、工作琐事和零散想法。基于 [AstroPaper](https://github.com/satnaing/astro-paper) 中文改造版，源码托管在 GitHub，使用 GitHub Actions 自动构建并部署到 GitHub Pages，可选通过 Cloudflare 代理加速。
 
-AstroPaper is a minimal, responsive, accessible and SEO-friendly Astro blog theme. This theme is designed and crafted based on [my personal blog](https://satnaing.dev/blog).
-
-Read [the blog posts](https://astro-paper.pages.dev/posts/) or check [the README Documentation Section](#-documentation) for more info.
-
-## 🔥 Features
-
-- [x] type-safe markdown
-- [x] super fast performance
-- [x] accessible (Keyboard/VoiceOver)
-- [x] responsive (mobile ~ desktops)
-- [x] SEO-friendly
-- [x] light & dark mode
-- [x] static search ([Pagefind](https://pagefind.app/))
-- [x] draft posts & pagination
-- [x] sitemap & rss feed
-- [x] MDX support
-- [x] table of contents beside posts
-- [x] followed best practices
-- [x] highly customizable
-- [x] dynamic OG image generation for blog posts ([Blog Post](https://astro-paper.pages.dev/posts/dynamic-og-image-generation-in-astropaper-blog-posts/))
-- [x] i18n ready
-
-_Note: I've tested screen-reader accessibility of AstroPaper using **VoiceOver** on Mac and **TalkBack** on Android. I couldn't test all other screen-readers out there. However, accessibility enhancements in AstroPaper should be working fine on others as well._
-
-## ✅ Lighthouse Score
-
-<p align="center">
-  <a href="https://pagespeed.web.dev/report?url=https%3A%2F%2Fastro-paper.pages.dev%2F&form_factor=desktop">
-    <img width="710" alt="AstroPaper Lighthouse Score" src="AstroPaper-lighthouse-score.svg">
-  </a>
-</p>
-
-## 🚀 Project Structure
-
-Inside of AstroPaper, you'll see the following folders and files:
-
-```bash
-/
-├── public/
-│   ├── pagefind/          # auto-generated on build
-│   ├── favicon.svg
-│   └── default-og.jpg
-├── src/
-│   ├── assets/
-│   │   ├── icons/
-│   │   └── images/
-│   ├── components/
-│   ├── content/
-│   │   ├── pages/
-│   │   │   └── about.md
-│   │   └── posts/
-│   │       └── some-blog-posts.md
-│   ├── i18n/
-│   ├── layouts/
-│   ├── pages/
-│   ├── scripts/
-│   ├── styles/
-│   ├── types/
-│   ├── utils/
-│   ├── config.ts
-│   └── content.config.ts
-├── astro-paper.config.ts  # user-defined configurations
-└── astro.config.ts
-```
-
-All blog posts are stored in the `src/content/posts/` directory. You can organise posts into subdirectories — the subdirectory name becomes part of the post URL.
-
-## 📖 Documentation
-
-Documentation can be read in two formats\_ _markdown_ & _blog post_.
-
-- Configuration - [markdown](src/content/posts/how-to-configure-astropaper-theme.md) | [blog post](https://astro-paper.pages.dev/posts/how-to-configure-astropaper-theme/)
-- Add Posts - [markdown](src/content/posts/adding-new-post.md) | [blog post](https://astro-paper.pages.dev/posts/adding-new-posts-in-astropaper-theme/)
-- Customize Color Schemes - [markdown](src/content/posts/customizing-astropaper-theme-color-schemes.md) | [blog post](https://astro-paper.pages.dev/posts/customizing-astropaper-theme-color-schemes/)
-- Predefined Color Schemes - [markdown](src/content/posts/predefined-color-schemes.md) | [blog post](https://astro-paper.pages.dev/posts/predefined-color-schemes/)
-
-## 💻 Tech Stack
-
-**Main Framework** - [Astro](https://astro.build/)  
-**Type Checking** - [TypeScript](https://www.typescriptlang.org/)  
-**Styling** - [TailwindCSS](https://tailwindcss.com/)  
-**UI/UX** - [Figma Design File](https://www.figma.com/community/file/1356898632249991861)  
-**Static Search** - [Pagefind](https://pagefind.app/)  
-**Icons** - [Tablers](https://tabler-icons.io/)  
-**Code Formatting** - [Prettier](https://prettier.io/)  
-**Deployment** - [Cloudflare Pages](https://pages.cloudflare.com/)  
-**Linting** - [ESLint](https://eslint.org)  
-**Dynamic OG images** - [Satori](https://github.com/vercel/satori) + [Sharp](https://sharp.pixelplumbing.com/) + [Astro Fonts](https://docs.astro.build/en/guides/fonts/)
-
-## 👨🏻‍💻 Running Locally
-
-You can start using this project locally by running the following command in your desired directory:
-
-```bash
-# pnpm
-pnpm create astro@latest --template satnaing/astro-paper
-
-# npm
-npm create astro@latest -- --template satnaing/astro-paper
-
-# yarn
-yarn create astro --template satnaing/astro-paper
-
-# bun
-bun create astro@latest -- --template satnaing/astro-paper
-```
-
-Then start the project by running the following commands:
-
-```bash
-# install dependencies if you haven't done so in the previous step.
-pnpm install
-
-# start running the project
-pnpm dev
-```
-
-## Google Site Verification (optional)
-
-You can add your [Google Site Verification HTML tag](https://support.google.com/webmasters/answer/9008080#meta_tag_verification&zippy=%2Chtml-tag) by setting `site.googleVerification` in `astro-paper.config.ts`:
-
-```ts file="astro-paper.config.ts"
-export default defineAstroPaperConfig({
-  site: {
-    // ...
-    googleVerification: "your-google-site-verification-value",
-  },
-  // ...
-});
-```
-
-> See [this discussion](https://github.com/satnaing/astro-paper/discussions/334#discussioncomment-10139247) for adding AstroPaper to the Google Search Console.
-
-## 🧞 Commands
-
-All commands are run from the root of the project, from a terminal:
-
-| Command          | Action                                                                                                                           |
-| :--------------- | :------------------------------------------------------------------------------------------------------------------------------- |
-| `pnpm install`   | Installs dependencies                                                                                                            |
-| `pnpm dev`       | Starts local dev server at `localhost:4321`                                                                                      |
-| `pnpm build`     | Type-checks, builds the site, runs Pagefind indexing, and copies the index to `public/pagefind/`                                 |
-| `pnpm preview`   | Preview your build locally, before deploying                                                                                     |
-| `pnpm sync`      | Generates TypeScript types for all Astro modules. [Learn more](https://docs.astro.build/en/reference/cli-reference/#astro-sync). |
-| `pnpm astro ...` | Run CLI commands like `astro add`, `astro check`                                                                                 |
-
-## ✨ Feedback & Suggestions
-
-If you have any suggestions/feedback, you can contact me via [my email](mailto:satnaingdev+astropaper@gmail.com). Alternatively, feel free to open an issue if you find bugs or want to request new features.
-
-## 📜 License
-
-Licensed under the MIT License, Copyright © 2026
+- 当前地址：<https://ericsyy.github.io/>
+- 博客内的写作/发布备忘：`/posts/how-to-write-and-publish-posts/`
 
 ---
 
-Made with 🤍 by [Sat Naing](https://satnaing.dev) 👨🏻‍💻 and [contributors](https://github.com/satnaing/astro-paper/graphs/contributors).
+## 1. 写文章
+
+文章全部放在：
+
+```bash
+src/content/posts/
+```
+
+复制 `_template.md`（下划线开头，不会发布），改成英文文件名，例如 `k8s-pod-pending.md`。文件名就是网址：`k8s-pod-pending.md` → `/posts/k8s-pod-pending/`。
+
+开头必须写 frontmatter：
+
+```markdown
+---
+title: "Pod 一直 Pending 的排查记录"
+description: "K8s 调度失败，从 Events、资源配额到节点污点的定位过程"
+pubDatetime: 2026-12-04T10:00:00+08:00
+tags:
+  - "k8s"
+  - "排障"
+---
+```
+
+- `title`：把设备/问题/动作写进去，方便以后搜
+- `description`：一句话摘要，关键词写进来，搜索靠它
+- `pubDatetime`：北京时间用 `+08:00`
+- `tags`：一行一个，复用旧标签才能点标签串起来
+- 没写完就加 `draft: true`，不会发布
+- 正文不要写 `# 大标题`，页面上方已自动显示；从 `##` 开始
+
+截图放 `src/content/posts/images/`，正文写 `![说明](./images/截图.png)`。
+
+---
+
+## 2. 本地预览
+
+```bash
+npm install
+npm run dev
+```
+
+打开 <http://localhost:4321>，保存文件后自动刷新。发布前可以先跑：
+
+```bash
+npm run build
+npm run preview
+```
+
+---
+
+## 3. 发布到线上
+
+在项目根目录执行三行：
+
+```bash
+git add .
+git commit -m "写了篇新文章"
+git push
+```
+
+推送后 `.github/workflows/deploy.yml` 会自动构建并部署到 `gh-pages`。可以在仓库的 **Actions** 页看「Deploy to GitHub Pages」的运行状态，一两分钟后线上生效。
+
+> 仓库 Settings → Pages → Build and deployment → Source 必须选 **GitHub Actions**。
+
+---
+
+## 4. 自定义域名 + Cloudflare 代理（可选）
+
+**前提：必须有一个属于你自己的域名。** Cloudflare 不能直接代理 `ericsyy.github.io`，因为你并不拥有 `github.io` 这个域。下面以 `blog.example.com` 为例，换成你自己的域名即可。
+
+推荐用子域名（如 `blog.example.com`），配置最简单，也符合 GitHub Pages 官方要求。
+
+### 4.1 先让 GitHub Pages 认下域名（灰云阶段）
+
+1. 进 Cloudflare → DNS → Records，先添加一条 **DNS only（灰云）** 记录：
+
+   | Type | Name | Content | Proxy status |
+   | --- | --- | --- | --- |
+   | CNAME | `blog` | `ericsyy.github.io` | DNS only（灰云） |
+
+   > 根域（`example.com`）则用 4 条 A 记录指向 `185.199.108.153`、`185.199.109.153`、`185.199.110.153`、`185.199.111.153`，同样先灰云。
+
+2. 进 GitHub 仓库 → **Settings → Pages → Custom domain**，填 `blog.example.com`，点 Save。
+3. 等 DNS check 通过（可能几分钟到几十分钟），勾选 **Enforce HTTPS**。
+4. 注意：本项目发布源是 GitHub Actions，按 GitHub 官方文档，不需要在仓库里手动放 `CNAME` 文件；自定义域名以 Pages 设置里的值为准。
+
+### 4.2 再切到 Cloudflare 代理（小黄云）
+
+1. 确认上面访问正常后，把 Cloudflare 里那条 CNAME/A 记录的 Proxy status 改成 **Proxied（橙云/小黄云）**。
+2. Cloudflare → **SSL/TLS → Overview**，加密模式选 **Full (strict)**。
+   - 如果源站证书还没签下来，先选 **Full** 过渡；
+   - **不要用 Flexible**，GitHub Pages 端的 HTTPS 强制跳转会和它形成重定向循环。
+3. Cloudflare → **SSL/TLS → Edge Certificates**，打开 **Always Use HTTPS** 和 **Automatic HTTPS Rewrites**。
+4. 修改 `astro-paper.config.ts` 的站点地址，让 sitemap、RSS、canonical 都指向新域名：
+
+   ```ts
+   url: "https://blog.example.com/",
+   ```
+
+   然后 `git add . && git commit -m "更换自定义域名" && git push`。
+
+5. 验证：
+
+   ```bash
+   dig blog.example.com +short
+   curl -I https://blog.example.com/
+   ```
+
+   切橙云后 DNS 会返回 Cloudflare 的 Anycast IP，这是正常的；浏览器看到的是 Cloudflare 边缘证书，回源这一段由 Cloudflare 走 HTTPS 到 GitHub Pages。
+
+```mermaid
+flowchart LR
+    A[访客] -->|HTTPS| B[Cloudflare 边缘]
+    B -->|HTTPS Full/strict| C[GitHub Pages]
+    C --> D[Actions 生成的静态文件]
+```
+
+常见故障：
+
+| 现象 | 处理 |
+| --- | --- |
+| GitHub 一直提示 DNS check 失败 | 先把记录切回灰云，确认 CNAME 值是 `ericsyy.github.io`（不要带仓库名） |
+| 525 / SSL 握手失败 | 从 Full (strict) 临时改回 Full，等 GitHub 证书签发后再切回 |
+| 重定向次数过多 | 检查是否用了 Flexible；改成 Full 或 Full (strict) |
+| 换了域名但 sitemap/RSS 还是 github.io | 改 `astro-paper.config.ts` 的 `site.url` 并重新推送 |
+
+---
+
+## 5. 项目结构
+
+```bash
+/
+├── .github/workflows/deploy.yml  # 推送后自动构建部署到 Pages
+├── public/
+│   ├── .nojekyll                 # 避免 _astro 被 Jekyll 忽略
+│   ├── favicon.svg
+│   └── default-og.jpg
+├── src/
+│   ├── content/
+│   │   ├── pages/about.md        # 关于页
+│   │   └── posts/                # 所有文章（.md）
+│   ├── custom/                   # Head / BodyEnd / PostEnd 等注入点
+│   ├── i18n/lang/zh-CN.ts        # 中文语言包
+│   ├── styles/
+│   └── ...
+├── astro-paper.config.ts         # 站点名、描述、社交链接、site.url
+└── astro.config.ts               # Astro 构建配置
+```
+
+功能：中文 i18n、深色模式、Pagefind 搜索、标签页、归档页、文章目录、Shiki 代码高亮、KaTeX 数学公式、Mermaid 图表、Sitemap、RSS。
+
+---
+
+## 6. 常用命令
+
+| 命令 | 作用 |
+| --- | --- |
+| `npm install` | 安装依赖 |
+| `npm run dev` | 本地预览，`localhost:4321` |
+| `npm run build` | 类型检查 + 构建 + Pagefind 索引 |
+| `npm run preview` | 本地预览构建产物 |
+| `git status -sb` | 看本地和远端的差异 |
+| `git push` | 推送文章，触发自动部署 |
+
+---
+
+## 7. 来源与许可
+
+主题基于 [AstroPaper](https://github.com/satnaing/astro-paper)（MIT License，© Sat Naing），已做中文化、GitHub Pages 部署、公式/图表/暗色适配等改造。
