@@ -4,7 +4,7 @@ export default defineAstroPaperConfig({
   site: {
     url: "https://ericsyy.github.io/",
     title: "技术手记",
-    description: "记录运维、K8s、ELK 与前端开发的技术笔记。",
+    description: "技术笔记为主，也记录工具折腾、工作琐事和零散想法。",
     author: "ericsyy",
     profile: "https://github.com/ericsyy",
     ogImage: "default-og.jpg",
