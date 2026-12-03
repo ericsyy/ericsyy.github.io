@@ -24,7 +24,7 @@
 
   async function renderMermaid() {
     const blocks = document.querySelectorAll<HTMLElement>(
-      ".app-prose pre > code.language-mermaid",
+      ".app-prose pre > code.language-mermaid, .app-prose pre[data-language='mermaid'] > code",
     );
     if (!blocks.length) return;
 
