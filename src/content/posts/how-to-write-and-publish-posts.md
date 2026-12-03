@@ -1,7 +1,8 @@
 ---
 title: "AstroPaper 写作与发布流程：Markdown 放哪、Git 推送后怎么上线"
-description: "本站写文章的完整流程：src/content/posts 目录、frontmatter 字段、本地预览、git add/commit/push 三步发布，以及 GitHub Pages 自动更新的排错清单。"
+description: "给自己看的备忘：文章放哪个文件夹、frontmatter 怎么写、本地怎么看、推完 Git 怎么上线。"
 pubDatetime: 2026-12-03T15:30:00+08:00
+modDatetime: 2026-12-03T20:33:00+08:00
 tags:
   - "博客"
   - "Astro"
@@ -10,65 +11,35 @@ tags:
   - "GitHub Pages"
 ---
 
-> 本篇是给自己看的备忘：只记住「文件放哪个文件夹」和「发布时敲哪三行命令」就够了。
+这篇是给我自己备忘的。哪天又忘了文章往哪放、推完怎么上线，翻到这里就行。不用记太多，记住那个文件夹和三行命令。
 
----
+## 文章放哪儿
 
-## 0. 一页速查
-
-| 要做什么 | 在哪里 / 敲什么 |
-| --- | --- |
-| 写新文章 | 复制到 `src/content/posts/`，改成 `英文文件名.md` |
-| 本地看效果 | `npm run dev`，浏览器开 `http://localhost:4321` |
-| 发布上线 | `git add .` → `git commit -m "写了篇新文章"` → `git push` |
-| 线上地址 | `https://ericsyy.github.io/posts/英文文件名/` |
-| 没写完不想发布 | frontmatter 里加 `draft: true` |
-
-```mermaid
-flowchart LR
-    A["复制 _template.md<br/>到 posts 目录"] --> B["改文件名 + 填 frontmatter + 写正文"]
-    B --> C["npm run dev<br/>本地预览"]
-    C --> D["git add . / commit / push"]
-    D --> E["GitHub Actions 自动构建"]
-    E --> F["ericsyy.github.io<br/>文章上线"]
-```
-
----
-
-## 一、文章放哪里
-
-项目根目录：
+项目在：
 
 ```
 D:\userfile\Desktop\astro博客\astro-paper-blog\
 ```
 
-文章统一放在：
+文章统一放：
 
 ```
 src\content\posts\
 ```
 
-这个文件夹里：
+这个文件夹里现在有 `switch-network-migration-and-interconnect.md` 这些已经发出去的，还有 `_template.md`。下划线开头那个是我留的空白模板，不会发布，专门用来复制。
 
-- `switch-network-migration-and-interconnect.md` —— 已发布文章
-- `_template.md` —— 我准备的空白模板，**下划线开头不会发布**，专门用来复制
-
-**写新文章的正确姿势：复制 `_template.md`，粘贴到同一个文件夹，改个名字。**
-
-文件名建议用英文、数字和横线，不要用中文：
+写新文章就复制 `_template.md`，粘贴到同一个文件夹，改个名字。文件名用英文、数字和横线，别用中文。文件名就是网址：
 
 ```
-k8s-pod-pending.md   →  https://ericsyy.github.io/posts/k8s-pod-pending/
+k8s-pod-pending.md   →   https://blog.erics.pp.ua/posts/k8s-pod-pending/
 ```
 
-文件名就是网址，尽量取概括内容、以后能搜到的名字。
+取名字的时候想想以后怎么搜到它，别只写“排障记录”。
 
----
+## 开头那几行不能删
 
-## 二、frontmatter 怎么写
-
-文件最开头两个 `---` 之间是文章信息，不能删：
+文件最上面两个 `---` 之间的是文章信息，删了构建不过。照着模板填就行：
 
 ```markdown
 ---
@@ -81,67 +52,25 @@ tags:
 ---
 ```
 
-字段说明：
+`title` 写具体点，`description` 是一句话摘要，`pubDatetime` 里 `+08:00` 是北京时间，`tags` 一行一个。没写完就加 `draft: true`，文章不会发。改过内容再补 `modDatetime`。
 
-| 字段 | 必填 | 说明 |
-| --- | --- | --- |
-| `title` | 是 | 标题写具体，设备 / 问题 / 动作都带上 |
-| `description` | 是 | 一句话摘要，关键词写进来，搜索靠它 |
-| `pubDatetime` | 是 | 发布时间，`+08:00` 是北京时间 |
-| `tags` | 是 | 一行一个标签，用旧标签就能把同类文章串起来 |
-| `draft: true` | 否 | 没写完就加，文章不会发布 |
-| `modDatetime` | 否 | 修改时间，改过内容再补 |
+## 正文怎么写
 
----
+别在正文里写 `# 大标题`，页面上方已经显示 `title` 了，从 `##` 开始。
 
-## 三、正文怎么写
+命令用代码块，标上语言，`bash`、`yaml`、`json` 都行。流程图用 `mermaid` 代码块，本站已支持，明暗主题会自己切。数学公式用 `$...$`。截图放 `src/content/posts/images/`，正文里写 `![说明](./images/截图.png)`。
 
-**不要在正文里写 `# 大标题`**，页面上方会自动显示 `title`。正文从 `##` 开始。
+## 先看一眼再发
 
-常用 Markdown：
-
-````markdown
-## 一、现象
-
-描述问题。
-
-## 二、处理步骤
-
-```bash
-kubectl describe pod xxx
-```
-
-## 三、结论
-````
-
-几个提醒：
-
-- 代码块一定标语言：`bash`、`yaml`、`json`、`python`
-- 流程图用 ` ```mermaid `，本站已支持，明暗主题都会自动适配
-- 数学公式用 `$公式$` 或 `$$公式$$`
-- 截图放到 `src/content/posts/images/`，正文写 `![说明](./images/截图.png)`
-
----
-
-## 四、本地预览
-
-在项目目录打开终端：
+项目目录里跑：
 
 ```
 npm run dev
 ```
 
-浏览器打开：
+浏览器开 `http://localhost:4321`。保存 md 文件之后页面会自动刷新，排版看着顺眼了再发。
 
-```
-http://localhost:4321
-```
-
-保存 Markdown 文件后页面会自动刷新。确认排版没问题再发布。
-
----
-
-## 五、推送到 Git 让网页生效
+## 发布就三行
 
 在项目目录的 PowerShell 里依次执行：
 
@@ -151,47 +80,18 @@ git commit -m "写了篇新文章"
 git push
 ```
 
-三行分别是什么意思：
+`git add .` 是把改动放进待提交清单，`git commit` 是给这次改动起个名字，`git push` 是推到 GitHub。推完 GitHub Actions 会自动构建，等一两分钟，`https://blog.erics.pp.ua/` 就能看到新文章。
 
-- `git add .` —— 把改动的文件放进待提交清单
-- `git commit -m "..."` —— 给这次改动起个名字，写清楚做了什么
-- `git push` —— 推到 GitHub，触发网站更新
+有一点要记住：如果我在 GitHub 网页上改过东西，比如设置域名，本地推之前先跑一次 `git pull --rebase origin main`。网页上的改动会生成一笔新提交，直接推会被拒。也别用 `--force`，那会把网页上的改动覆盖掉。
 
-推送成功后，GitHub Actions 会自动构建，等一两分钟，`https://ericsyy.github.io/` 就能看到新文章。
+## 偶尔会卡住的地方
 
----
+最常见的是 `nothing to commit`——文件没保存，或者改的根本不是 `posts` 里的文件。推送报网络错，就换自己电脑的 PowerShell 再推一次。推完网站没动，多半是 Actions 还在跑，等一两分钟，或者去仓库 Actions 页看一眼。
 
-## 六、发布失败怎么办
+文章没出来，先检查 frontmatter 有没有 `draft: true`。构建直接报错，基本是 `title` / `description` / `pubDatetime` / `tags` 少了一个，对着 `_template.md` 看一遍。
 
-| 现象 | 原因 | 处理 |
-| --- | --- | --- |
-| `nothing to commit` | 没有实际改动，或新建的文件没保存 | 确认 `.md` 文件确实在 `src/content/posts/` |
-| `git push` 报网络错误 | 执行环境连不上 GitHub | 换自己电脑的 PowerShell 再推一次 |
-| 推送成功但网站没更新 | Actions 还在跑，或有缓存 | 等 1-2 分钟，或看仓库 Actions 页的构建状态 |
-| 文章被跳过 | frontmatter 写了 `draft: true` | 删掉这一行再提交 |
-| 构建报错 | frontmatter 少字段或格式错 | 对照 `_template.md` 检查 `title`/`description`/`pubDatetime`/`tags` |
+## 不想敲命令的话
 
----
+VS Code 里也能点：左边那个分支图标，改动文件前面点 `+`，上面写一句提交信息，点勾，再点右上角 `...` → `推送`。跟上面三行是一回事。
 
-## 七、不想敲命令的话
-
-VS Code 也能完成同样的三步：
-
-1. 左侧源代码管理图标（分支形状）
-2. 改动文件前面点 `+`（相当于 `git add .`）
-3. 上方输入框写提交信息，点勾（相当于 `git commit`）
-4. 点右上角 `...` → `推送`（相当于 `git push`）
-
-效果完全一样。
-
----
-
-## 八、小结
-
-记住这条链路就行：
-
-```
-复制模板 → 写 md → 本地预览 → git 三行命令 → 等自动部署
-```
-
-写文章只需要懂 Markdown；Git 那三步只是「把文件送到网上」的搬运动作。
+写文章只要会 Markdown；Git 那三步只是把文件送上去。
